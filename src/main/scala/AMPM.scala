@@ -107,17 +107,13 @@ class AMPMPrefetcher(params: SingleAMPMPrefetcherParams)(implicit p: Parameters)
 
     //Buffer prefetches using queue
     val pref_out = Reg(Output(Flipped(Decoupled(new prefetch_req))))
-    val queue_out = Reg(Input(Flipped(Decoupled(new prefetch_req))))
-    val prefetch_active = RegInit(false.B)
-    val reset_deq = RegInit(true.B) 
     val prefetch_queue = Module(new Queue(new prefetch_req, entries=8, flow=true))
 
     prefetch_queue.io.enq <> pref_out
-    prefetch_queue.io.deq <> queue_out
 
     //Add generated prefetch to queue
     when (delta_uint =/= 0.U && io.snoop.valid && !already_accessed) {
-      when (and_back_pos_uint =/= 0.U) { 
+      when (and_back_pos_uint =/= 0.U) {
         //Positive delta was selected
         pref_out.bits.addr := io.snoop.bits.block_address + (PriorityEncoder(delta_uint) << log2Up(io.snoop.bits.blockBytes))
       } .otherwise {
@@ -126,27 +122,21 @@ class AMPMPrefetcher(params: SingleAMPMPrefetcherParams)(implicit p: Parameters)
       }
       pref_out.bits.write := io.snoop.bits.write
       pref_out.valid := true.B
-      prefetch_active := true.B
     } .otherwise {
       pref_out.valid := false.B
     }
 
-    io.request.bits.address := prefetch_queue.io.deq.bits.addr
-    io.request.valid := prefetch_active
-    io.request.bits.write := prefetch_queue.io.deq.bits.write
-
-    //Dequeue
-    when (io.request.fire) {
-      prefetch_queue.io.deq.ready := true.B
-      reset_deq := true.B
-      prefetch_active := false.B
-    }
-
-    when (reset_deq) {
-      //reset dequeue ready
-      prefetch_queue.io.deq.ready := false.B
-      reset_deq := false.B
-    }
+    // Drive io.request as a standard Decoupled handshake off the queue.
+    // Previously io.request.valid was gated by a `prefetch_active` register
+    // that asserted only when a snoop generated a prefetch and cleared on
+    // io.request.fire, so io.request.valid dropped after every fire even
+    // when the 8-deep queue still held buffered prefetches. Anything past
+    // the first dequeue per snoop-generation event was stranded until a
+    // new snoop happened to re-arm `prefetch_active`.
+    io.request.valid            := prefetch_queue.io.deq.valid
+    io.request.bits.address     := prefetch_queue.io.deq.bits.addr
+    io.request.bits.write       := prefetch_queue.io.deq.bits.write
+    prefetch_queue.io.deq.ready := io.request.ready
 }
 
 
