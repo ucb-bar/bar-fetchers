@@ -89,7 +89,16 @@ class AMPMPrefetcher(params: SingleAMPMPrefetcherParams)(implicit p: Parameters)
     val and_back_neg_uint = Wire(UInt(max_k.W))
     val delta_uint = Wire(UInt(max_k.W))
 
-    forward_map := Reverse(prefetch_input << (params.N.U - snoop_offset - 1.U))
+    // Truncate the dynamic-shift result to N bits BEFORE reversing.
+    // Chisel's dynamic-shift width-inflation grows `prefetch_input <<
+    // (params.N.U - snoop_offset - 1.U)` to width(in) + (1<<width(shift)) - 1
+    // (47 bits for N=16). `Reverse` then operates on that wider value, and
+    // assigning the reverse to the N-bit forward_map keeps only the low N
+    // bits — which correspond to the unset HIGH bits of the shifted input.
+    // Result before this fix: forward_map is always 0 and the pattern
+    // matcher never produces positive deltas.
+    val shifted_in = (prefetch_input << (params.N.U - snoop_offset - 1.U))(params.N - 1, 0)
+    forward_map := Reverse(shifted_in)
     backward_map := prefetch_input >> snoop_offset //should be unsigned
 
     for (k <- 0 until max_k) {
