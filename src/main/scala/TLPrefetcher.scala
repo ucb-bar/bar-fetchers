@@ -94,6 +94,13 @@ class TLPrefetcher(implicit p: Parameters) extends LazyModule {
       val put = edgeIn.hasData(in.a.bits)
       snoop.bits.write := put || (acq && toT)
       snoop_client := inIdToClientId(in.a.bits.source)
+      // StreamAhead: requests from an L1 prefetcher's source ids. A client marks them by appending
+      // "{l1pf-ids:<lo>-<hi>}" (relative to its own first id) to its name, as BOOM's DCache does for its
+      // next-line prefetcher; the L2's PrefetchUseTracker reads the same tag. These are input-side ids.
+      val L1pfTag = """\{l1pf-ids:(\d+)-(\d+)\}""".r
+      val l1pfRanges = edgeIn.master.clients.flatMap(c => L1pfTag.findFirstMatchIn(c.name).map(m =>
+        IdRange(c.sourceId.start + m.group(1).toInt, c.sourceId.start + m.group(2).toInt)))
+      snoop.bits.prefetch := l1pfRanges.map(_.contains(in.a.bits.source)).foldLeft(false.B)(_ || _)
 
       val legal_address = edgeOut.manager.findSafe(out_arb.io.out.bits.block_address).reduce(_||_)
       val (legal, hint) = edgeOut.Hint(
@@ -106,7 +113,8 @@ class TLPrefetcher(implicit p: Parameters) extends LazyModule {
       when (!in.a.valid) {
         out.a.valid := out_arb.io.out.valid && tracker_free && legal && legal_address
         out.a.bits := hint
-        out_arb.io.out.ready := out.a.ready
+        // StreamAhead fix: with the tracker full, wait for a free slot instead of accepting and dropping the request
+        out_arb.io.out.ready := out.a.ready && tracker_free
       }
       when (!legal || !legal_address) {
         out_arb.io.out.ready := true.B

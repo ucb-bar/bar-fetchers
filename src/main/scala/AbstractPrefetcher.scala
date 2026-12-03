@@ -18,6 +18,8 @@ class Snoop(implicit val p: Parameters) extends Bundle {
 
   val write = Bool()
   val address = UInt()
+  // StreamAhead: the snooped request came from an L1 prefetcher's source ids (not a demand miss)
+  val prefetch = Bool()
   def block = address >> log2Up(blockBytes)
   def block_address = block << log2Up(blockBytes)
 }
